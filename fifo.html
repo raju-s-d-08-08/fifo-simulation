@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIFO Page Replacement Simulator</title>
+<style>
+  /* ---------- Colours and fonts (change them here) ---------- */
+  :root {
+    --paper: #f2f5f7;  --grid: #d9e2e8;  --card: #ffffff;
+    --ink: #14213d;    --muted: #5b6b7f;
+    --hit: #0e7c86;    --hit-bg: #d5f0f1;
+    --fault: #c8374d;  --fault-bg: #fbdde1;
+    --oldest: #e0902a;
+    --sans: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+    --num: Consolas, "SF Mono", Menlo, "Courier New", monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0f1626; --grid: #1c2740; --card: #172038;
+      --ink: #e8eefc;   --muted: #9aa9c4;
+      --hit: #4fd1c5;   --hit-bg: #12383c;
+      --fault: #ff7a8c; --fault-bg: #43202a;
+      --oldest: #f2b252; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 18px 60px; color: var(--ink); font-family: var(--sans);
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); margin: 0 0 6px; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 22px; color: var(--muted); max-width: 62ch; line-height: 1.5; }
+
+  /* ---------- Panels: hard offset shadow like a printed worksheet ---------- */
+  .panel {
+    background: var(--card); border: 2px solid var(--ink); border-radius: 10px;
+    box-shadow: 5px 5px 0 var(--ink); padding: 18px 20px; margin-bottom: 26px;
+  }
+  .panel h2 { font-size: 1.05rem; margin: 0 0 12px; }
+
+  /* ---------- Setup controls ---------- */
+  .setup { display: grid; grid-template-columns: 1fr auto; gap: 16px 24px; align-items: end; }
+  label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 5px; }
+  input[type=text], input[type=number] {
+    width: 100%; padding: 9px 11px; font: 1rem var(--num); color: var(--ink);
+    background: var(--paper); border: 2px solid var(--ink); border-radius: 7px;
+  }
+  .stepper { display: flex; gap: 6px; align-items: center; }
+  .stepper input { width: 64px; text-align: center; }
+  button {
+    font: 600 .92rem var(--sans); color: var(--ink); background: var(--card);
+    border: 2px solid var(--ink); border-radius: 7px; padding: 8px 14px; cursor: pointer;
+    box-shadow: 2px 2px 0 var(--ink); transition: transform .08s, box-shadow .08s;
+  }
+  button:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink); }
+  button:active { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--ink); }
+  button.primary { background: var(--ink); color: var(--paper); }
+  button.small { padding: 6px 10px; box-shadow: none; }
+  :focus-visible { outline: 3px solid var(--oldest); outline-offset: 2px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+  .presets span { font-size: .85rem; color: var(--muted); }
+  .error { color: var(--fault); font-size: .88rem; min-height: 1.2em; margin-top: 6px; }
+
+  /* ---------- Reference string chips ---------- */
+  .refs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    min-width: 38px; height: 38px; display: grid; place-items: center; position: relative;
+    font: 700 1rem var(--num); border: 2px solid var(--grid); border-radius: 7px; color: var(--muted);
+  }
+  .chip.done.hit   { border-color: var(--hit);   color: var(--hit);   background: var(--hit-bg); }
+  .chip.done.fault { border-color: var(--fault); color: var(--fault); background: var(--fault-bg); }
+  .chip.now { border-color: var(--ink); color: var(--ink); background: var(--card); transform: translateY(-4px); box-shadow: 0 4px 0 var(--ink); }
+
+  /* ---------- Memory frames ---------- */
+  .frames { display: flex; flex-wrap: wrap; gap: 16px; padding: 6px 0 4px; }
+  .slot { width: 88px; text-align: center; }
+  .slot .box {
+    height: 88px; display: grid; place-items: center; font: 800 2rem var(--num);
+    border: 3px dashed var(--muted); border-radius: 12px; color: var(--muted); background: var(--paper);
+    transition: background .2s, border-color .2s;
+  }
+  .slot.filled .box { border-style: solid; border-color: var(--ink); color: var(--ink); background: var(--card); }
+  .slot.hit .box   { background: var(--hit-bg);   border-color: var(--hit);   color: var(--hit); }
+  .slot.fault .box { background: var(--fault-bg); border-color: var(--fault); color: var(--fault); }
+  .slot .tag { height: 1.4em; margin-top: 7px; font-size: .78rem; font-weight: 700; color: var(--oldest); }
+  .slot .name { font-size: .78rem; color: var(--muted); }
+  .note { margin: 14px 0 4px; padding: 11px 14px; border-left: 5px solid var(--ink); background: var(--paper); border-radius: 0 7px 7px 0; min-height: 3em; line-height: 1.45; }
+  .note.hit { border-color: var(--hit); } .note.fault { border-color: var(--fault); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  .buttons .speed { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
+
+  /* ---------- Timeline table ---------- */
+  .scroll { overflow-x: auto; padding-bottom: 6px; }
+  table { border-collapse: collapse; font-family: var(--num); }
+  th, td { min-width: 42px; height: 36px; text-align: center; border: 1px solid var(--grid); font-size: .95rem; padding: 0 4px; }
+  th { color: var(--muted); font-weight: 600; background: var(--paper); }
+  th.rowname { min-width: 78px; text-align: left; padding-left: 8px; font-family: var(--sans); font-size: .82rem; }
+  td.newhit   { background: var(--hit-bg);   color: var(--hit);   font-weight: 800; }
+  td.newfault { background: var(--fault-bg); color: var(--fault); font-weight: 800; }
+  tr.result td { font: 700 .75rem var(--sans); }
+  tr.result td.h { color: var(--hit); } tr.result td.f { color: var(--fault); }
+
+  /* ---------- Statistics and chart ---------- */
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .stat { border: 2px solid var(--ink); border-radius: 9px; padding: 10px 12px; background: var(--paper); }
+  .stat b { display: block; font: 800 1.7rem var(--num); }
+  .stat span { font-size: .82rem; color: var(--muted); }
+  .stat.f b { color: var(--fault); } .stat.h b { color: var(--hit); }
+  .meter { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; display: flex; margin-top: 14px; background: var(--paper); }
+  .meter i { display: block; height: 100%; transition: width .25s; }
+  .bars { display: flex; align-items: flex-end; gap: 10px; height: 150px; border-bottom: 2px solid var(--ink); padding: 0 4px; }
+  .bar { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; font: 700 .8rem var(--num); }
+  .bar div { width: 100%; background: var(--muted); border-radius: 5px 5px 0 0; min-height: 2px; margin-top: 3px; }
+  .bar.current div { background: var(--ink); }
+  .bar.worse div { background: var(--fault); }
+  .barlabels { display: flex; gap: 10px; padding: 5px 4px 0; }
+  .barlabels span { flex: 1; text-align: center; font: .8rem var(--num); color: var(--muted); }
+  .hint { font-size: .85rem; color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); margin-bottom: 12px; }
+  .legend b { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  @media (max-width: 720px) {
+    .setup, .cols { grid-template-columns: 1fr; }
+    .buttons .speed { margin-left: 0; width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FIFO page replacement simulator</h1>
+  <p class="lead">Memory has a few frames. Each requested page is either already there (a hit) or must be loaded from disk (a page fault). When every frame is full, FIFO removes the page that arrived first.</p>
+
+  <!-- 1. Setup -->
+  <section class="panel" aria-label="Setup">
+    <div class="setup">
+      <div>
+        <label for="refInput">Reference string (page numbers separated by commas or spaces)</label>
+        <input id="refInput" type="text" value="7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1" spellcheck="false">
+      </div>
+      <div>
+        <label for="frameInput">Frames</label>
+        <div class="stepper">
+          <button class="small" id="fMinus" aria-label="Fewer frames">&minus;</button>
+          <input id="frameInput" type="number" min="1" max="8" value="3">
+          <button class="small" id="fPlus" aria-label="More frames">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="error" id="error" role="alert"></div>
+    <div class="presets">
+      <span>Try an example:</span>
+      <button class="small" data-refs="7 0 1 2 0 3 0 4 2 3 0 3 2 1 2 0 1 7 0 1" data-frames="3">Textbook, 3 frames</button>
+      <button class="small" data-refs="1 2 3 4 1 2 5 1 2 3 4 5" data-frames="3">Belady, 3 frames</button>
+      <button class="small" data-refs="1 2 3 4 1 2 5 1 2 3 4 5" data-frames="4">Belady, 4 frames</button>
+    </div>
+  </section>
+
+  <!-- 2. Simulation -->
+  <section class="panel" aria-label="Simulation">
+    <h2>Reference string</h2>
+    <div class="refs" id="refs"></div>
+    <h2 style="margin-top:22px">Memory frames</h2>
+    <div class="frames" id="frames"></div>
+    <div class="note" id="note" aria-live="polite"></div>
+    <div class="buttons">
+      <button class="primary" id="stepBtn">Step</button>
+      <button id="playBtn">Play</button>
+      <button id="allBtn">Run all</button>
+      <button id="resetBtn">Reset</button>
+      <label class="speed">Speed
+        <input id="speed" type="range" min="1" max="5" value="3" aria-label="Speed">
+      </label>
+    </div>
+  </section>
+
+  <!-- 3. Timeline -->
+  <section class="panel" aria-label="Timeline">
+    <h2>Step-by-step table</h2>
+    <div class="legend"><span><b style="background:var(--fault-bg);border:1px solid var(--fault)"></b>Page fault: page loaded</span><span><b style="background:var(--hit-bg);border:1px solid var(--hit)"></b>Hit: page already in memory</span></div>
+    <div class="scroll" id="timeline"></div>
+  </section>
+
+  <!-- 4. Results -->
+  <section class="panel" aria-label="Results">
+    <div class="cols">
+      <div>
+        <h2>Results so far</h2>
+        <div class="stats">
+          <div class="stat"><b id="sRefs">0</b><span>References</span></div>
+          <div class="stat f"><b id="sFaults">0</b><span>Page faults</span></div>
+          <div class="stat h"><b id="sHits">0</b><span>Page hits</span></div>
+          <div class="stat"><b id="sRate">0%</b><span>Fault rate</span></div>
+        </div>
+        <div class="meter" aria-hidden="true"><i id="mF" style="background:var(--fault);width:0"></i><i id="mH" style="background:var(--hit);width:0"></i></div>
+        <p class="hint">Red part of the bar is faults, teal part is hits.</p>
+      </div>
+      <div>
+        <h2>Page faults for every frame count</h2>
+        <div class="bars" id="bars"></div>
+        <div class="barlabels" id="barLabels"></div>
+        <p class="hint" id="beladyHint">Computed for the whole reference string. The dark bar is your current setting.</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ============================================================
+   FIFO page replacement simulation
+   1. simulate() works out every step in advance.
+   2. The draw functions only show the first "shown" steps.
+   ============================================================ */
+
+// Work out the whole run for a reference string and a number of frames.
+function simulate(refs, frameCount) {
+  const slots = Array(frameCount).fill(null); // the frames (null = empty)
+  let oldest = 0;                              // index of the frame holding the oldest page
+  const steps = [];
+  for (const page of refs) {
+    const found = slots.indexOf(page);
+    if (found >= 0) {                          // HIT: nothing changes
+      steps.push({ page, hit: true, slots: [...slots], where: found, evicted: null, oldest });
+    } else {                                   // FAULT: load the page into the oldest frame
+      const evicted = slots[oldest];           // null if that frame was still empty
+      const where = oldest;
+      slots[where] = page;
+      oldest = (oldest + 1) % frameCount;      // the next-oldest frame is now at the front
+      steps.push({ page, hit: false, slots: [...slots], where, evicted, oldest });
+    }
+  }
+  return steps;
+}
+
+const $ = (id) => document.getElementById(id);
+let refs = [], frameCount = 3, steps = [], shown = 0, timer = null;
+
+// ---------- Reading the inputs ----------
+function readInputs() {
+  const parts = $("refInput").value.split(/[\s,]+/).filter(Boolean);
+  const nums = parts.map(Number);
+  if (!parts.length) return fail("Enter at least one page number.");
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 99)) return fail("Use whole numbers from 0 to 99 only.");
+  if (nums.length > 60) return fail("Please use 60 page numbers or fewer.");
+  const f = Number($("frameInput").value);
+  if (!Number.isInteger(f) || f < 1 || f > 8) return fail("Frames must be a whole number from 1 to 8.");
+  $("error").textContent = "";
+  refs = nums; frameCount = f;
+  steps = simulate(refs, frameCount);
+  stop(); shown = 0; draw();
+}
+function fail(msg) { $("error").textContent = msg; }
+
+// ---------- Drawing ----------
+function draw() {
+  drawRefs(); drawFrames(); drawNote(); drawTimeline(); drawStats(); drawBars();
+}
+
+function drawRefs() {
+  $("refs").innerHTML = refs.map((p, i) => {
+    let cls = "chip";
+    if (i < shown) cls += " done " + (steps[i].hit ? "hit" : "fault");
+    else if (i === shown) cls += " now";
+    return `<div class="${cls}">${p}</div>`;
+  }).join("");
+}
+
+function drawFrames() {
+  const cur = shown > 0 ? steps[shown - 1] : null;
+  const slots = cur ? cur.slots : Array(frameCount).fill(null);
+  const full = slots.every((s) => s !== null);
+  $("frames").innerHTML = slots.map((p, i) => {
+    let cls = "slot" + (p !== null ? " filled" : "");
+    if (cur && cur.where === i) cls += cur.hit ? " hit" : " fault";
+    const tag = full && cur && cur.oldest === i ? "oldest: next out" : "";
+    return `<div class="${cls}"><div class="box">${p === null ? "&ndash;" : p}</div><div class="tag">${tag}</div><div class="name">Frame ${i + 1}</div></div>`;
+  }).join("");
+}
+
+function drawNote() {
+  const note = $("note");
+  if (shown === 0) {
+    note.className = "note";
+    note.textContent = "Press Step to request the first page.";
+    return;
+  }
+  const s = steps[shown - 1];
+  note.className = "note " + (s.hit ? "hit" : "fault");
+  if (s.hit) note.textContent = `Page ${s.page} is already in memory: hit. Nothing is removed and the queue order stays the same.`;
+  else if (s.evicted === null) note.textContent = `Page ${s.page} is not in memory: page fault. A frame is free, so it is loaded there.`;
+  else note.textContent = `Page ${s.page} is not in memory: page fault. All frames are full, so the oldest page (${s.evicted}) is removed and page ${s.page} is loaded.`;
+  if (shown === steps.length) note.textContent += " The reference string is finished.";
+}
+
+function drawTimeline() {
+  const cols = steps.slice(0, shown);
+  let html = '<table><tr><th class="rowname">Page</th>' + cols.map((s) => `<th>${s.page}</th>`).join("") + "</tr>";
+  for (let r = 0; r < frameCount; r++) {
+    html += `<tr><th class="rowname">Frame ${r + 1}</th>` + cols.map((s) => {
+      const v = s.slots[r];
+      const cls = s.where === r ? (s.hit ? "newhit" : "newfault") : "";
+      return `<td class="${cls}">${v === null ? "" : v}</td>`;
+    }).join("") + "</tr>";
+  }
+  html += '<tr class="result"><th class="rowname">Result</th>' + cols.map((s) => `<td class="${s.hit ? "h" : "f"}">${s.hit ? "Hit" : "Fault"}</td>`).join("") + "</tr></table>";
+  $("timeline").innerHTML = cols.length ? html : '<p class="hint">The table fills in as you step through the string.</p>';
+  $("timeline").scrollLeft = $("timeline").scrollWidth;
+}
+
+function drawStats() {
+  const done = steps.slice(0, shown);
+  const faults = done.filter((s) => !s.hit).length, hits = done.length - faults;
+  $("sRefs").textContent = `${done.length}/${steps.length}`;
+  $("sFaults").textContent = faults;
+  $("sHits").textContent = hits;
+  $("sRate").textContent = done.length ? Math.round((faults / done.length) * 100) + "%" : "0%";
+  $("mF").style.width = done.length ? (faults / done.length) * 100 + "%" : "0";
+  $("mH").style.width = done.length ? (hits / done.length) * 100 + "%" : "0";
+}
+
+function drawBars() {
+  const counts = [];
+  for (let f = 1; f <= 8; f++) counts.push(simulate(refs, f).filter((s) => !s.hit).length);
+  const max = Math.max(...counts, 1);
+  let anomaly = false;
+  $("bars").innerHTML = counts.map((c, i) => {
+    const worse = i > 0 && c > counts[i - 1];
+    if (worse) anomaly = true;
+    const cls = "bar" + (i + 1 === frameCount ? " current" : "") + (worse ? " worse" : "");
+    return `<div class="${cls}">${c}<div style="height:${(c / max) * 120}px"></div></div>`;
+  }).join("");
+  $("barLabels").innerHTML = counts.map((_, i) => `<span>${i + 1}</span>`).join("");
+  $("beladyHint").textContent = anomaly
+    ? "Red bars show Belady's anomaly: adding a frame made FIFO cause more page faults."
+    : "Computed for the whole reference string. The dark bar is your current setting.";
+}
+
+// ---------- Buttons ----------
+function step() {
+  if (shown < steps.length) { shown++; draw(); }
+  if (shown >= steps.length) stop();
+}
+function play() {
+  if (timer) return stop();
+  if (shown >= steps.length) { shown = 0; draw(); }
+  $("playBtn").textContent = "Pause";
+  timer = setInterval(step, 1400 - $("speed").value * 250);
+}
+function stop() { clearInterval(timer); timer = null; $("playBtn").textContent = "Play"; }
+
+$("stepBtn").onclick = () => { stop(); step(); };
+$("playBtn").onclick = play;
+$("allBtn").onclick = () => { stop(); shown = steps.length; draw(); };
+$("resetBtn").onclick = () => { stop(); shown = 0; draw(); };
+$("speed").oninput = () => { if (timer) { stop(); play(); } };
+$("fMinus").onclick = () => { $("frameInput").value = Math.max(1, Number($("frameInput").value) - 1); readInputs(); };
+$("fPlus").onclick  = () => { $("frameInput").value = Math.min(8, Number($("frameInput").value) + 1); readInputs(); };
+$("refInput").oninput = readInputs;
+$("frameInput").oninput = readInputs;
+document.querySelectorAll("[data-refs]").forEach((b) => b.onclick = () => {
+  $("refInput").value = b.dataset.refs.split(" ").join(", ");
+  $("frameInput").value = b.dataset.frames;
+  readInputs();
+});
+
+readInputs(); // start
+</script>
+</body>
+</html>
